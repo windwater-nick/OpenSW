@@ -1,4 +1,8 @@
-# OpenSW 本機 GUI v1.11 (PowerShell + WPF)
+# OpenSW 本機 GUI v1.0.0 (PowerShell + WPF)
+
+版號自 v1.0.0 重新起算（原 v1.11）。本工具的主要目的是把**新版
+SolidWorks 產生的檔案轉成中繼檔**（STEP / Parasolid / DXF / SVG），
+供舊版 SolidWorks 開啟；舊版檔案本身能否在 OpenSW 開啟不是主要目標。
 
 以 Windows PowerShell 5.1 + WPF 做外殼，引用未修改的
 [cehaho/OpenSW](https://github.com/cehaho/OpenSW) 專案（Python），
@@ -91,6 +95,48 @@ main.zip 到暫存目錄，解壓驗證後只保留 `src`、`tools`、`pyproject
   - 工程圖：DXF R12、SVG（多圖頁自動打包 `.zip`）
 - 轉檔在背景程序執行，介面不凍結；紀錄區顯示未讀取項目與警告。
 
+## 新舊版本檔案開啟說明
+
+OpenSW 讀取的是檔案內儲存的實體/網格/圖面資料，能否開啟取決於
+存檔的 SolidWorks 版次（以最後存檔版本為準，不是建立版本）。
+依上游測試樣本與實測證據分級如下（2026-12-29 查證）：
+
+**有測試樣本實證**
+- **SolidWorks 2018**：零件（NIST PMI 測試件）；本 GUI 亦以 2018
+  環境檔案實測零件/組立/工程圖預覽與匯出。
+- **SolidWorks 2021**：零件（上游測試樣本）。
+- **SolidWorks 2026**：零件、組立、工程圖皆有上游測試樣本，
+  涵蓋最完整。
+
+**推論可穩定開啟（無逐年樣本）**
+- **2015–2017、2019、2020、2022–2025**：2015 年起 SolidWorks
+  改用自有 block 容器，OpenSW 即針對此格式開發，同一家族內
+  格式連續，預期可讀，但上游未提供這些年份的測試樣本，
+  不逐年保證。細部差異：草圖只讀內部版號 11000（2018）以上的
+  存檔，共用草圖 instance 只讀 12000（2019）以上，較舊者會被
+  回報略過，不影響實體轉檔。
+
+**不支援 / 未驗證**
+- **2014 及以前**（含 2007、2001Plus）：舊 OLE 容器時代，
+  `Contents/DisplayLists__ZLB` 等壓縮 stream 上游未處理，
+  工程圖會出現
+  `DrawingError: no Contents/DisplayLists stream: not a drawing`；
+  零件/組立亦無樣本驗證。此類舊檔本來就能由舊版 SolidWorks
+  直接開啟，不在本工具的轉換目標內。
+- **2027 以後**：尚未驗證。
+
+實務結論：**2019–2026 的檔案可期待穩定轉換**（2021、2026 有
+樣本背書），2015–2018 大致可用，2014 以前不支援。中繼檔若要
+給很舊的 SolidWorks（如 2007/2001Plus）匯入，STEP 通常比
+Parasolid `.x_t` 安全，`.x_t` 的 schema 版本太新時舊版會拒收。
+
+注意：OpenSW 上游仍在快速開發，函式位置與欄位名稱可能變動。
+若「下載/更新 OpenSW 專案」後組立/工程圖出現 `ImportError`
+（例如 `cannot import name 'to_view' from 'sldprt.assembly'`），
+是 GUI bridge 與上游新版不相容，與檔案版次無關；可先改用下載
+更新時備份的 `OpenSW-main.bak-時間` 資料夾（在「設定」選單
+指定路徑），等 GUI 更新相容後再用新版。
+
 ## 解析度與縮放自適應（720P~4K、100%~250%）
 
 - 啟動時宣告 Per-Monitor DPI Awareness V2；WPF 全程以 DIP 排版，
@@ -111,7 +157,7 @@ main.zip 到暫存目錄，解壓驗證後只保留 `src`、`tools`、`pyproject
 - v1 已在 Windows 實機執行：GUI 可載入預覽、組立可轉動/縮放/平移；
   發現「檢查環境」按鈕因變數未指派而失效（v1.8 已修復，並改為啟動自動檢查）。
   零件若只能看固定視角，表示 OpenCASCADE 未安裝、顯示的是 2D 後備預覽圖
-  （v1.11 會以橫幅明示，且該圖可縮放/平移）；安裝 `.[occ]` 後重新載入即可 3D 轉動。
+  （GUI 會以橫幅明示，且該圖可縮放/平移）；安裝 `.[occ]` 後重新載入即可 3D 轉動。
 
 ## 授權注意
 

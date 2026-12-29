@@ -1,4 +1,5 @@
-﻿# OpenSW 本機 GUI v1.11 (PowerShell 5.1 + WPF)
+﻿# OpenSW 本機 GUI v1.0.0 (PowerShell 5.1 + WPF)
+# v1.0.0: 版號重新起算 (原 v1.11); GUI 標題加版號; README 加新舊版本檔案開啟說明
 # v1.11: 專案資料夾改名 OpenSW-main (舊 OpenSW_main/OpenSW 保留自動偵測後備)
 # v1.10: 設定選單新增下載/更新 OpenSW 專案 (main.zip, 修剪保留 src/tools/pyproject.toml/LICENSE/NOTICE,
 #        備份換版至腳本目錄 OpenSW-main, zip 自動刪除); Python >= 3.10 時安裝 Python 反灰
@@ -307,7 +308,7 @@ $initH = [Math]::Min(1000, [Math]::Max(340, $wa.Height * 0.88))
 [xml]$xaml = @"
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="OpenSW 本機檢視 / 轉檔" Width="$initW" Height="$initH"
+        Title="OpenSW 本機檢視 / 轉檔 v1.0.0" Width="$initW" Height="$initH"
         MinWidth="440" MinHeight="300"
         WindowStartupLocation="CenterScreen" UseLayoutRounding="True"
         SnapsToDevicePixels="True" FontSize="13" AllowDrop="True"
