@@ -1,3 +1,8 @@
+<p align="center">
+  <a href="README.md">English</a> ·
+  <a href="README.zh-TW.md">繁體中文</a> 
+</p>
+
 # openSW [![CodeQL](https://github.com/cehaho/OpenSW/actions/workflows/github-code-scanning/codeql/badge.svg)](https://github.com/cehaho/OpenSW/actions/workflows/github-code-scanning/codeql)
 
 無需安裝 SolidWorks，即可將 SolidWorks 零件檔案（`.SLDPRT`）轉換為 Parasolid（`.x_t`）與 STEP 格式。也可以在網頁中檢視零件、組合件（`.SLDASM`）及工程圖（`.SLDDRW`）。
