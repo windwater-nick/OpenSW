@@ -1,6 +1,6 @@
 # OpenSW 本機 GUI v1.0.0 (PowerShell + WPF)
 
-版號自 v1.0.0 重新起算（原 v1.11）。本工具的主要目的是把**新版
+本工具的主要目的是把**新版
 SolidWorks 產生的檔案轉成中繼檔**（STEP / Parasolid / DXF / SVG），
 供舊版 SolidWorks 開啟；舊版檔案本身能否在 OpenSW 開啟不是主要目標。
 
