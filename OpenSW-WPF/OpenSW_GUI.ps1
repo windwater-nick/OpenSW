@@ -1,4 +1,22 @@
-﻿# OpenSW 本機 GUI v1.0.0 (PowerShell 5.1 + WPF)
+﻿# OpenSW 本機 GUI v1.0.1 (PowerShell 5.1 + WPF)
+# v1.0.1: 組立 STEP 零件搜尋加 swPath 原始路徑 + 遞迴子資料夾, 完整 STEP 報告
+# v1.0.1n: 子程序啟動前由登錄檔重讀 PATH (裝 Python 後免重開 GUI)
+# v1.0.1m: 修 v1.0.1l 誤改狀態捕捉為自我指派 (執行全反灰)
+# v1.0.1l: 修 closure $script: scope (執行反灰/Python 安裝無反應); 移除複製按鈕
+# v1.0.1k: 代碼可反白/複製; 四按鈕不反灰改執行反灰; Python 下載安裝; 縮排對齊
+# v1.0.1j: 環境需求改 Task Dialog 式視窗 (超連結+左下四安裝按鈕+代碼確認)
+# v1.0.1i: 環境檢查列出 olefile/defusedxml 版本; 說明>環境需求; 存檔版本標籤粗體
+# v1.0.1h: 開啟零件/組立/工程圖顯示耗費時間; 顯示最後存檔 SolidWorks 版本
+# v1.0.1g: no Parasolid partition 零件預覽退回內存圖 + 中文提示
+# v1.0.1f: 按鈕改名「安裝套件 OCC/olefile/defusedxml」; 偵測 OCP 8 不相容
+#          (TDF_LabelSequence ImportError) 並改裝 cadquery-ocp-novtk 7.9
+# v1.0.1e: 環境檢查加 defusedxml (新版 OpenSW 部分檔案需要), 安裝 OCC 一併補齊
+# v1.0.1d: 多圖頁工程圖預覽分頁籤, 逐頁切換檔案內存預覽圖
+# v1.0.1c: 載入對話框檔案類型分開篩選 (全部/零件/組立/工程圖), 記住本次選擇
+# v1.0.1b: 載入新檔案先清空舊預覽, 載入/預覽錯誤時不殘留上一檔案畫面;
+#          轉檔完成/失敗紀錄加花費時間; README 加組件與子零組件扁平化存放建議
+# v1.0.1a: bridge 相容上游新版 API (assembly_export/drawing_export, 英文欄位名),
+#          同時保留舊版相容; README_zh-TW.md 改名 README.md
 # v1.0.0: 版號重新起算 (原 v1.11); GUI 標題加版號; README 加新舊版本檔案開啟說明
 # v1.11: 專案資料夾改名 OpenSW-main (舊 OpenSW_main/OpenSW 保留自動偵測後備)
 # v1.10: 設定選單新增下載/更新 OpenSW 專案 (main.zip, 修剪保留 src/tools/pyproject.toml/LICENSE/NOTICE,
@@ -267,6 +285,8 @@ $script:LastOutput = $null
 $script:Busy = $false
 $script:Job = $null
 $script:PreviewKind = 'none'  # none | mesh | image
+$script:SheetImages = [System.Collections.ArrayList]::new()  # 多圖頁: @{Name; PngBase64; Active}
+$script:CurrentSheetIndex = -1
 $script:DisplayMode = 'shaded-edges'  # shaded | shaded-edges | wireframe
 $script:ShadedGroup = $null
 $script:OccluderGroup = $null
@@ -308,7 +328,7 @@ $initH = [Math]::Min(1000, [Math]::Max(340, $wa.Height * 0.88))
 [xml]$xaml = @"
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="OpenSW 本機檢視 / 轉檔 v1.0.0" Width="$initW" Height="$initH"
+        Title="OpenSW 本機檢視 / 轉檔 v1.0.1" Width="$initW" Height="$initH"
         MinWidth="440" MinHeight="300"
         WindowStartupLocation="CenterScreen" UseLayoutRounding="True"
         SnapsToDevicePixels="True" FontSize="13" AllowDrop="True"
@@ -386,7 +406,10 @@ $initH = [Math]::Min(1000, [Math]::Max(340, $wa.Height * 0.88))
         <MenuItem x:Name="MenuCheck" Header="檢查環境"/>
         <Separator/>
         <MenuItem x:Name="MenuInstallPython" Header="安裝 Python" IsEnabled="False"/>
-        <MenuItem x:Name="MenuInstallOcc" Header="安裝 OCC" IsEnabled="False"/>
+        <MenuItem x:Name="MenuInstallOcc" Header="安裝套件 OCC/olefile/defusedxml" IsEnabled="False"/>
+      </MenuItem>
+      <MenuItem Header="說明">
+        <MenuItem x:Name="MenuEnvRequirements" Header="環境需求"/>
       </MenuItem>
     </Menu>
 
@@ -427,15 +450,16 @@ $initH = [Math]::Min(1000, [Math]::Max(340, $wa.Height * 0.88))
           <StackPanel Margin="10">
             <TextBlock Text="目前檔案" FontWeight="SemiBold" Margin="0,0,0,4"/>
             <TextBlock x:Name="TxtFileInfo" Text="(尚未載入，可拖放檔案到視窗)" TextWrapping="Wrap" Foreground="#333"/>
+            <TextBlock x:Name="TxtFileVersion" TextWrapping="Wrap" Foreground="#333" Visibility="Collapsed"/>
             <TextBlock Text="組件 (SLDASM)" FontWeight="SemiBold" Margin="0,12,0,4"/>
             <ListBox x:Name="LstComponents" MinHeight="80" MaxHeight="320"/>
           </StackPanel>
         </ScrollViewer>
         <StackPanel Grid.Row="1" Margin="10,0,10,10">
-          <Button x:Name="BtnInstallPython" Content="安裝 Python 3.14" Margin="0" IsEnabled="False"
+          <Button x:Name="BtnInstallPython" Content="安裝 Python 3.14 (winget 方式)" Margin="0" IsEnabled="False"
                   ToolTip="以 winget 安裝 Python 3.14；已安裝 Python 3.10 以上時反灰"/>
-          <Button x:Name="BtnInstallOcc" Content="安裝 OCC" Margin="0,6,0,0" IsEnabled="False"
-                  ToolTip="在 OpenSW-main 資料夾以 pip 安裝 OpenCASCADE (.[occ])；已安裝時反灰"/>
+          <Button x:Name="BtnInstallOcc" Content="安裝套件 OCC/olefile/defusedxml" Margin="0,6,0,0" IsEnabled="False"
+                  ToolTip="以 pip 安裝 OpenCASCADE (cadquery-ocp-novtk 7.9) 與 olefile、defusedxml；全部已安裝且相容時反灰"/>
         </StackPanel>
       </Grid>
       <GridSplitter Grid.Column="1" x:Name="Splitter" Width="5" HorizontalAlignment="Stretch" Background="#D8DBE0"/>
@@ -448,7 +472,17 @@ $initH = [Math]::Min(1000, [Math]::Max(340, $wa.Height * 0.88))
             <GradientStop Color="#C3C8D2" Offset="1"/>
           </LinearGradientBrush>
         </Border.Background>
-        <Grid x:Name="PreviewGrid" Background="Transparent">
+        <Grid>
+          <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+          </Grid.RowDefinitions>
+          <!-- 多圖頁工程圖的圖頁分頁籤, 載入多圖頁時才顯示 -->
+          <Border Grid.Row="0" x:Name="SheetTabsBar" Visibility="Collapsed"
+                  Background="#E8EBEF" BorderBrush="#D8DBE0" BorderThickness="0,0,0,1" Padding="6,4">
+            <WrapPanel x:Name="SheetTabs"/>
+          </Border>
+        <Grid Grid.Row="1" x:Name="PreviewGrid" Background="Transparent">
           <Viewport3D x:Name="Viewport" ClipToBounds="True">
             <Viewport3D.Camera>
               <PerspectiveCamera x:Name="Cam" FieldOfView="45" NearPlaneDistance="0.1" FarPlaneDistance="100000"/>
@@ -477,12 +511,13 @@ $initH = [Math]::Min(1000, [Math]::Max(340, $wa.Height * 0.88))
                      HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="10"
                      Foreground="#33404F" Background="#66FFFFFF" Padding="6,2"/>
         </Grid>
+        </Grid>
       </Border>
     </Grid>
 
     <TextBlock Grid.Row="3" HorizontalAlignment="Left" VerticalAlignment="Bottom"
                Margin="8,4,8,2" Foreground="#666" TextWrapping="Wrap"
-               Text="需求: Python 3.10+、olefile；零件 3D 預覽另需 OpenCASCADE (pip install -e &quot;.[occ]&quot;)。專案檔案不會被修改。"/>
+               Text="需求: Python 3.10+、olefile、defusedxml；零件 3D 預覽另需 OpenCASCADE 7.9 (cadquery-ocp-novtk，勿裝 OCP 8)。專案檔案不會被修改。"/>
     <GridSplitter Grid.Row="4" Height="5" HorizontalAlignment="Stretch" Background="#D8DBE0"/>
     <TextBox Grid.Row="5" x:Name="TxtLog" IsReadOnly="True" TextWrapping="Wrap"
              VerticalScrollBarVisibility="Auto" FontFamily="Consolas" FontSize="12"
@@ -509,12 +544,14 @@ function Get-Ctrl([string]$Name) { $window.FindName($Name) }
 $BtnLoad = Get-Ctrl 'BtnLoad'; $BtnExport = Get-Ctrl 'BtnExport'
 $BtnOpenOut = Get-Ctrl 'BtnOpenOut'; $CmbFormat = Get-Ctrl 'CmbFormat'
 $TxtBanner = Get-Ctrl 'TxtBanner'
-$TxtFileInfo = Get-Ctrl 'TxtFileInfo'; $LstComponents = Get-Ctrl 'LstComponents'
+$TxtFileInfo = Get-Ctrl 'TxtFileInfo'; $TxtFileVersion = Get-Ctrl 'TxtFileVersion'
+$LstComponents = Get-Ctrl 'LstComponents'
 $TxtLog = Get-Ctrl 'TxtLog'; $TxtStatus = Get-Ctrl 'TxtStatus'
 $Progress = Get-Ctrl 'Progress'; $Viewport = Get-Ctrl 'Viewport'
 $Cam = Get-Ctrl 'Cam'; $ModelHost = Get-Ctrl 'ModelHost'
 $ImgPreview = Get-Ctrl 'ImgPreview'; $TxtPlaceholder = Get-Ctrl 'TxtPlaceholder'
 $TxtHint = Get-Ctrl 'TxtHint'; $PreviewGrid = Get-Ctrl 'PreviewGrid'; $LeftCol = Get-Ctrl 'LeftCol'
+$SheetTabsBar = Get-Ctrl 'SheetTabsBar'; $SheetTabs = Get-Ctrl 'SheetTabs'
 $SplitCol = Get-Ctrl 'SplitCol'; $LogRow = Get-Ctrl 'LogRow'
 $SidePanel = Get-Ctrl 'SidePanel'; $Splitter = Get-Ctrl 'Splitter'
 $EdgeHost = Get-Ctrl 'EdgeHost'; $PreviewBorder = Get-Ctrl 'PreviewBorder'
@@ -631,13 +668,32 @@ function Write-Log([string]$Text) {
     $TxtLog.ScrollToEnd()
 }
 function Set-Status([string]$Text) { $TxtStatus.Text = $Text }
+function Format-Elapsed([TimeSpan]$Elapsed) {
+    if ($Elapsed.TotalHours -ge 1) {
+        return "{0} 小時 {1} 分 {2} 秒" -f [int][Math]::Floor($Elapsed.TotalHours),
+            $Elapsed.Minutes, $Elapsed.Seconds
+    }
+    if ($Elapsed.TotalMinutes -ge 1) {
+        return "{0} 分 {1} 秒" -f [int][Math]::Floor($Elapsed.TotalMinutes), $Elapsed.Seconds
+    }
+    if ($Elapsed.TotalSeconds -ge 10) {
+        $seconds = [int][Math]::Round($Elapsed.TotalSeconds)
+        if ($seconds -ge 60) { return '1 分 0 秒' }
+        return "$seconds 秒"
+    }
+    return "{0:N1} 秒" -f $Elapsed.TotalSeconds
+}
 
 # 安裝按鈕/選單狀態: 環境檢查完成前反灰; Python 未安裝或低於 3.10 時可安裝
-# (已符合 3.10 以上即反灰), OCC 未安裝且已有 Python 與正確專案資料夾時可安裝。
+# (已符合 3.10 以上即反灰), OCC 未安裝/版本不相容 (OCP 8) 或 olefile/
+# defusedxml 未安裝, 且已有 Python 與正確專案資料夾時安裝套件按鈕可按。
 # 工作進行中 (載入/轉檔/安裝/下載) 一律反灰, 結束後依檢查結果恢復。
 $script:EnvChecked = $false
 $script:PythonVersion = $null
 $script:OcpInstalled = $false
+$script:OcpCompatible = $false
+$script:OlefileInstalled = $false
+$script:DefusedXmlInstalled = $false
 function Test-PythonAtLeast310([string]$Version) {
     if ($Version -match '^(\d+)\.(\d+)') {
         return ([int]$Matches[1] -gt 3 -or ([int]$Matches[1] -eq 3 -and [int]$Matches[2] -ge 10))
@@ -647,7 +703,9 @@ function Test-PythonAtLeast310([string]$Version) {
 function Update-InstallButtons {
     $idle = $script:EnvChecked -and (-not $script:Busy)
     $pythonOk = $idle -and (-not (Test-PythonAtLeast310 $script:PythonVersion))
-    $occOk = $idle -and (-not $script:OcpInstalled) -and [bool]$script:PythonVersion -and `
+    $depsMissing = (-not $script:OcpCompatible) -or (-not $script:OlefileInstalled) -or `
+        (-not $script:DefusedXmlInstalled)
+    $occOk = $idle -and $depsMissing -and [bool]$script:PythonVersion -and `
         (Test-Path (Join-Path $script:OpenSwFolder 'pyproject.toml'))
     $BtnInstallPython.IsEnabled = [bool]$pythonOk
     $MenuInstallPython.IsEnabled = [bool]$pythonOk
@@ -678,6 +736,7 @@ $script:Timer.Add_Tick({
     if ($null -eq $job -or -not $job.Process.HasExited) { return }
     $script:Timer.Stop()
     $script:Job = $null
+    $result = $null
     try {
         $stdout = if (Test-Path $job.OutFile) { Get-Content $job.OutFile -Raw -Encoding UTF8 } else { '' }
         $stderr = if (Test-Path $job.ErrFile) { Get-Content $job.ErrFile -Raw -Encoding UTF8 } else { '' }
@@ -690,6 +749,18 @@ $script:Timer.Add_Tick({
     } catch {
         $errMsg = $_.Exception.Message
         Write-Log ("錯誤: " + $errMsg)
+        if ($result -and $result.report_lines) {
+            foreach ($line in @($result.report_lines)) { Write-Log $line }
+        }
+        if ($errMsg -match 'defusedxml') {
+            Write-Log '提示: 缺少 Python 套件 defusedxml (新版 OpenSW 讀取部分檔案的 XML 需要)。請按左下角「安裝套件 OCC/olefile/defusedxml」補齊，或執行 py -3 -m pip install defusedxml 後重新載入檔案。'
+        } elseif ($errMsg -match 'olefile') {
+            Write-Log '提示: 缺少 Python 套件 olefile。請按左下角「安裝套件 OCC/olefile/defusedxml」補齊，或執行 py -3 -m pip install olefile 後重新載入檔案。'
+        } elseif ($errMsg -match 'TDF_LabelSequence|TopTools_IndexedMapOfShape') {
+            Write-Log '提示: 目前 OCC 是 OCP 8，與 OpenSW 零件預覽不相容。請按左下角「安裝套件 OCC/olefile/defusedxml」改裝 cadquery-ocp-novtk 7.9 後重新載入檔案。'
+        } elseif ($errMsg -match 'no Parasolid partition') {
+            Write-Log '提示: 檔案內找不到 Parasolid 幾何資料 (Config-*-Partition)。只有曲面本體不會造成此錯誤 (OpenSW 支援曲面零件)；請在 SolidWorks 確認是否有實體/曲面本體、特徵是否全被抑制、目前組態幾何是否已存檔，另存副本後再試。'
+        }
         if ($job.OnError) { & $job.OnError $errMsg } else { Set-Status '發生錯誤，詳見紀錄' }
     } finally {
         Remove-Item $job.OutFile, $job.ErrFile -Force -ErrorAction SilentlyContinue
@@ -697,10 +768,34 @@ $script:Timer.Add_Tick({
     }
 })
 
+function Update-ProcessPath {
+    # 安裝 Python 後登錄檔 PATH 已更新, 但 GUI 程序的 PATH 是啟動時的舊值,
+    # py launcher (per-user 安裝在 %LocalAppData%\Programs\Python\Launcher)
+    # 找不到, 環境檢查會誤報未安裝 Python; 每次啟動子程序前由登錄檔重讀
+    try {
+        $machine = [Environment]::GetEnvironmentVariable('Path', 'Machine')
+        $user = [Environment]::GetEnvironmentVariable('Path', 'User')
+        $parts = @()
+        foreach ($src in @($machine, $user, $env:Path)) {
+            if ($src) { $parts += ($src -split ';' | Where-Object { $_ }) }
+        }
+        $launcher = Join-Path $env:LOCALAPPDATA 'Programs\Python\Launcher'
+        if (Test-Path $launcher) { $parts = @($launcher) + $parts }
+        $seen = @{}
+        $merged = foreach ($p in $parts) {
+            $key = $p.TrimEnd('\').ToLower()
+            if (-not $seen.ContainsKey($key)) { $seen[$key] = $true; $p }
+        }
+        $env:Path = $merged -join ';'
+    } catch { }
+}
 function Start-Bridge([string[]]$BridgeArgs, [scriptblock]$OnDone, [string]$Label, [scriptblock]$OnError = $null) {
     if ($script:Busy) { Write-Log '已有工作進行中，請稍候'; return }
+    Update-ProcessPath
     if (-not (Test-Path $script:Bridge)) {
-        Write-Log "找不到 opensw_bridge.py (應與本腳本同資料夾): $script:Bridge"
+        $bridgeMsg = "找不到 opensw_bridge.py (應與本腳本同資料夾): $script:Bridge"
+        Write-Log $bridgeMsg
+        if ($OnError) { & $OnError $bridgeMsg }
         return
     }
     $pyParts = @($script:PythonCommand -split '\s+')
@@ -851,6 +946,7 @@ function Set-View([double]$Yaw, [double]$Pitch) {
 $palette = @('#8FA8C8', '#C8A88F', '#9FC89F', '#C89FB8', '#A8C8C0', '#C8C08F', '#9F9FC8', '#C88F8F')
 function Show-Mesh($Result) {
     $script:PreviewKind = 'mesh'
+    Clear-SheetTabs
     $TxtBanner.Visibility = 'Collapsed'
     $TxtHint.Text = '左鍵拖曳: 轉動　滾輪: 縮放　右鍵拖曳: 平移　雙擊: 適合視窗'
     $view = $Result.view
@@ -899,14 +995,90 @@ function Show-Mesh($Result) {
     Set-Status '預覽就緒'
 }
 
+function Clear-SheetTabs {
+    $script:SheetImages.Clear()
+    $script:CurrentSheetIndex = -1
+    $SheetTabs.Children.Clear()
+    $SheetTabsBar.Visibility = 'Collapsed'
+}
+function Set-PreviewImage([string]$PngBase64, [string]$NoImageMessage) {
+    if ($PngBase64) {
+        try {
+            $ms = [System.IO.MemoryStream]::new([Convert]::FromBase64String($PngBase64))
+            $bmp = [System.Windows.Media.Imaging.BitmapImage]::new()
+            $bmp.BeginInit()
+            $bmp.CacheOption = 'OnLoad'
+            $bmp.StreamSource = $ms
+            $bmp.EndInit()
+            $bmp.Freeze()
+            $ImgPreview.Source = $bmp
+            $ImgPreview.Visibility = 'Visible'
+            $Viewport.Visibility = 'Collapsed'
+            $TxtPlaceholder.Visibility = 'Collapsed'
+            return $true
+        } catch {
+            Write-Log ("預覽圖解碼失敗: " + $_.Exception.Message)
+        }
+    }
+    $ImgPreview.Source = $null
+    $ImgPreview.Visibility = 'Collapsed'
+    $Viewport.Visibility = 'Collapsed'
+    $TxtPlaceholder.Text = $NoImageMessage
+    $TxtPlaceholder.Visibility = 'Visible'
+    return $false
+}
+function Update-SheetTabStyles {
+    foreach ($btn in $SheetTabs.Children) {
+        if ([int]$btn.Tag -eq $script:CurrentSheetIndex) {
+            $btn.Background = [System.Windows.Media.Brushes]::SteelBlue
+            $btn.Foreground = [System.Windows.Media.Brushes]::White
+            $btn.FontWeight = 'SemiBold'
+        } else {
+            $btn.ClearValue([System.Windows.Controls.Control]::BackgroundProperty)
+            $btn.ClearValue([System.Windows.Controls.Control]::ForegroundProperty)
+            $btn.FontWeight = 'Normal'
+        }
+    }
+}
+function Show-Sheet([int]$Index, [bool]$LogSwitch = $false) {
+    if ($Index -lt 0 -or $Index -ge $script:SheetImages.Count) { return }
+    $script:CurrentSheetIndex = $Index
+    $sheet = $script:SheetImages[$Index]
+    Reset-ImageView
+    [void](Set-PreviewImage $sheet.PngBase64 `
+        '此圖頁沒有內存預覽圖；仍可轉檔匯出 DXF/SVG。')
+    Update-SheetTabStyles
+    $label = "圖頁 $($sheet.Name) ($($Index + 1)/$($script:SheetImages.Count))"
+    if ($LogSwitch) { Write-Log "預覽切換: $label" }
+    Set-Status "預覽就緒 (2D 圖) - $label"
+}
+function Build-SheetTabs {
+    $SheetTabs.Children.Clear()
+    for ($i = 0; $i -lt $script:SheetImages.Count; $i++) {
+        $btn = [System.Windows.Controls.Button]::new()
+        # Button Content 的底線是快速鍵標記, 圖頁名含底線需跳脫
+        $btn.Content = $script:SheetImages[$i].Name -replace '_', '__'
+        $btn.Tag = $i
+        $btn.Margin = [System.Windows.Thickness]::new(0, 0, 6, 0)
+        $btn.Padding = [System.Windows.Thickness]::new(10, 3, 10, 3)
+        $btn.Add_Click({ param($sender, $e) Show-Sheet ([int]$sender.Tag) $true })
+        [void]$SheetTabs.Children.Add($btn)
+    }
+    $SheetTabsBar.Visibility = 'Visible'
+}
+
 function Show-Image($Result) {
     $script:PreviewKind = 'image'
     Reset-ImageView
     $TxtHint.Text = '2D 預覽圖: 左鍵拖曳平移　滾輪縮放　雙擊還原'
     $ext = if ($script:CurrentFile) { [System.IO.Path]::GetExtension($script:CurrentFile).ToLower() } else { '' }
-    if ($ext -eq '.sldprt') {
+    if ($Result.warning -and $Result.warning -match 'No Parasolid partition') {
+        $TxtBanner.Text = '此檔案內找不到 Parasolid 幾何資料 (no Parasolid partition)，目前顯示檔案內存的 2D 預覽圖。' +
+            '可能原因: 空零件/只有草圖、特徵全被抑制、組態幾何未存檔，或格式 OpenSW 無法讀取；只有曲面本體不會造成此錯誤。STEP/Parasolid 匯出也會失敗，請在 SolidWorks 開啟確認本體與組態後另存再試。'
+        $TxtBanner.Visibility = 'Visible'
+    } elseif ($ext -eq '.sldprt') {
         $TxtBanner.Text = '目前顯示的是檔案內存的 2D 預覽圖，不是 3D 模型，所以不能轉動。' +
-            '零件 3D 預覽需要 OpenCASCADE: 在 OpenSW 資料夾執行 pip install -e ".[occ]" 後重新載入檔案。'
+            '零件 3D 預覽需要 OpenCASCADE 7.9: 按左下角「安裝套件 OCC/olefile/defusedxml」安裝後重新載入檔案 (勿裝 OCP 8，與 OpenSW 不相容)。'
         $TxtBanner.Visibility = 'Visible'
     } elseif ($Result.warning) {
         $TxtBanner.Text = $Result.warning
@@ -918,25 +1090,63 @@ function Show-Image($Result) {
     $EdgeHost.Content = $null
     $script:ShadedGroup = $null; $script:OccluderGroup = $null; $script:EdgeModel = $null
     $PreviewBorder.Background = $script:GradientBrush
-    if ($Result.png_base64) {
-        $ms = [System.IO.MemoryStream]::new([Convert]::FromBase64String($Result.png_base64))
-        $bmp = [System.Windows.Media.Imaging.BitmapImage]::new()
-        $bmp.BeginInit()
-        $bmp.CacheOption = 'OnLoad'
-        $bmp.StreamSource = $ms
-        $bmp.EndInit()
-        $bmp.Freeze()
-        $ImgPreview.Source = $bmp
-        $ImgPreview.Visibility = 'Visible'
-        $Viewport.Visibility = 'Collapsed'
-        $TxtPlaceholder.Visibility = 'Collapsed'
-    } else {
-        $ImgPreview.Visibility = 'Collapsed'
-        $TxtPlaceholder.Text = '此檔案沒有可顯示的預覽圖；仍可轉檔匯出。'
-        $TxtPlaceholder.Visibility = 'Visible'
+    Clear-SheetTabs
+    # 多圖頁工程圖: 逐頁內存預覽圖 + 分頁籤切換 (至少一頁有圖才啟用;
+    # 全部沒圖時退回整檔預覽圖, 與舊版相同)。
+    if ($ext -eq '.slddrw' -and $Result.PSObject.Properties['sheets'] -and $Result.sheets) {
+        foreach ($s in @($Result.sheets)) {
+            $sheetPng = if ($s.PSObject.Properties['png_base64']) { $s.png_base64 } else { $null }
+            $sheetName = [string]$s.name
+            if (-not $sheetName) { $sheetName = "圖頁 $($script:SheetImages.Count + 1)" }
+            [void]$script:SheetImages.Add([pscustomobject]@{
+                Name = $sheetName; PngBase64 = $sheetPng; Active = [bool]$s.active })
+        }
     }
+    $sheetsWithImage = @($script:SheetImages | Where-Object { $_.PngBase64 }).Count
+    if ($script:SheetImages.Count -gt 1 -and $sheetsWithImage -gt 0) {
+        Build-SheetTabs
+        $initial = -1
+        for ($i = 0; $i -lt $script:SheetImages.Count; $i++) {
+            if ($script:SheetImages[$i].Active -and $script:SheetImages[$i].PngBase64) {
+                $initial = $i; break
+            }
+        }
+        if ($initial -lt 0) {
+            for ($i = 0; $i -lt $script:SheetImages.Count; $i++) {
+                if ($script:SheetImages[$i].PngBase64) { $initial = $i; break }
+            }
+        }
+        Write-Log ("預覽: {0}; 共 {1} 圖頁, {2} 頁有內存預覽圖, 可用上方分頁籤切換" -f `
+            $Result.source, $script:SheetImages.Count, $sheetsWithImage)
+        Show-Sheet $initial
+        return
+    }
+    Clear-SheetTabs
+    [void](Set-PreviewImage $Result.png_base64 '此檔案沒有可顯示的預覽圖；仍可轉檔匯出。')
     Write-Log ("預覽: " + $Result.source)
     Set-Status '預覽就緒 (2D 圖)'
+}
+
+function Clear-Preview([string]$Message) {
+    # 載入新檔案或預覽失敗時清空上一檔案的 3D/2D 畫面, 避免誤認。
+    # 不清除 CurrentFile 與匯出格式: 預覽失敗的組立仍可嘗試 STEP/BOM 匯出。
+    $script:PreviewKind = 'none'
+    Clear-SheetTabs
+    $ModelHost.Content = $null
+    $EdgeHost.Content = $null
+    $script:ShadedGroup = $null
+    $script:OccluderGroup = $null
+    $script:EdgeModel = $null
+    $script:Bounds = $null
+    $ImgPreview.Source = $null
+    $ImgPreview.Visibility = 'Collapsed'
+    Reset-ImageView
+    $Viewport.Visibility = 'Visible'
+    $PreviewBorder.Background = $script:GradientBrush
+    $TxtBanner.Visibility = 'Collapsed'
+    $TxtPlaceholder.Text = $Message
+    $TxtPlaceholder.Visibility = 'Visible'
+    $TxtHint.Text = '左鍵拖曳: 轉動　滾輪: 縮放　右鍵拖曳: 平移　雙擊: 適合視窗'
 }
 
 function Set-Formats([string]$Ext) {
@@ -976,7 +1186,18 @@ function Set-Formats([string]$Ext) {
     $MenuExpSvg.Header = if ($script:SheetCount -gt 1) { 'SVG (.zip)' } else { 'SVG (.svg)' }
 }
 
+function Set-FileVersion([string]$Value) {
+    # 側欄「存檔版本:」標籤粗體，版本值一般字重
+    $TxtFileVersion.Inlines.Clear()
+    if (-not $Value) { $TxtFileVersion.Visibility = 'Collapsed'; return }
+    $label = [System.Windows.Documents.Run]::new('存檔版本:')
+    $label.FontWeight = 'Bold'
+    [void]$TxtFileVersion.Inlines.Add($label)
+    [void]$TxtFileVersion.Inlines.Add([System.Windows.Documents.Run]::new(" $Value"))
+    $TxtFileVersion.Visibility = 'Visible'
+}
 function Load-Files([string[]]$Paths) {
+    if ($script:Busy) { Write-Log '已有工作進行中，請稍候'; return }
     $supported = @($Paths | Where-Object { $_ -match '\.(sldprt|sldasm|slddrw)$' })
     if ($supported.Count -eq 0) {
         Write-Log '不支援的檔案類型，請選 .SLDPRT / .SLDASM / .SLDDRW'
@@ -988,17 +1209,42 @@ function Load-Files([string[]]$Paths) {
     $script:CurrentFile = $main
     $script:ExtraParts = @($supported | Where-Object { $_ -ne $main })
     $script:SheetCount = 0
-    $info = Get-Item $main
+    Set-FileVersion ''
+    Clear-Preview '載入中...'
+    try {
+        $info = Get-Item $main -ErrorAction Stop
+    } catch {
+        Write-Log ("錯誤: 無法開啟檔案 {0}: {1}" -f $main, $_.Exception.Message)
+        Clear-Preview '無法開啟此檔案，詳見下方紀錄。'
+        $TxtFileInfo.Text = "$(Split-Path $main -Leaf)`n無法開啟"
+        $LstComponents.Items.Clear()
+        $script:CurrentFile = $null
+        $script:ExtraParts = @()
+        Set-Formats ''
+        Set-Status '無法開啟檔案，詳見紀錄'
+        return
+    }
     $TxtFileInfo.Text = "{0}`n{1:N1} MB`n{2}" -f $info.Name, ($info.Length / 1MB), $info.DirectoryName
     if ($script:ExtraParts.Count -gt 0) {
         $TxtFileInfo.Text += "`n參考零件: $($script:ExtraParts.Count) 個"
     }
     $LstComponents.Items.Clear()
     Set-Formats ([System.IO.Path]::GetExtension($main).ToLower())
+    $script:LoadStopwatch = [System.Diagnostics.Stopwatch]::StartNew()
     $bridgeArgs = @('preview', '--opensw', $script:OpenSwFolder, '--input', $main)
     if ($script:ExtraParts.Count -gt 0) { $bridgeArgs += '--parts'; $bridgeArgs += $script:ExtraParts }
     Start-Bridge $bridgeArgs {
         param($result)
+        if ($result.PSObject.Properties['sw_last_saved'] -and $result.sw_last_saved) {
+            $verLine = "最後存檔版本: SolidWorks $($result.sw_last_saved) (內部 $($result.sw_stamp))"
+            if ($result.created) { $verLine += "；建立 $($result.created)" }
+            if ($result.modified) { $verLine += "；最後修改 $($result.modified)" }
+            Write-Log $verLine
+            Set-FileVersion "SolidWorks $($result.sw_last_saved)"
+        } elseif ($result.PSObject.Properties['sw_stamp'] -and $result.sw_stamp) {
+            Write-Log "最後存檔版本: 內部版號 $($result.sw_stamp) (年份對照未知)"
+            Set-FileVersion "內部 $($result.sw_stamp)"
+        }
         if ($result.warning) { Write-Log ("注意: " + $result.warning) }
         if ($result.PSObject.Properties['components'] -and $result.components) {
             foreach ($c in @($result.components)) {
@@ -1026,16 +1272,36 @@ function Load-Files([string[]]$Paths) {
             }
         }
         if ($result.kind -eq 'mesh') { Show-Mesh $result } else { Show-Image $result }
-    } "載入並預覽: $(Split-Path $main -Leaf)"
+        $script:LoadStopwatch.Stop()
+        $elapsed = Format-Elapsed $script:LoadStopwatch.Elapsed
+        Write-Log ("開啟完成: {0}; 共花費 {1}。" -f (Split-Path $script:CurrentFile -Leaf), $elapsed)
+        Set-Status "預覽就緒 (開啟共花費 $elapsed)"
+    } "載入並預覽: $(Split-Path $main -Leaf)" {
+        param($errMsg)
+        $script:LoadStopwatch.Stop()
+        $elapsed = Format-Elapsed $script:LoadStopwatch.Elapsed
+        Write-Log "開啟失敗，共花費 $elapsed。"
+        Clear-Preview '無法預覽此檔案，詳見下方紀錄。仍可嘗試轉檔匯出。'
+        Set-Status "預覽失敗 (共花費 $elapsed)，詳見紀錄；仍可嘗試轉檔匯出"
+    }
 }
 
 # --- 事件 ---
+$script:LoadFilterIndex = 1
 function Invoke-LoadDialog {
     $dlg = [Microsoft.Win32.OpenFileDialog]::new()
-    $dlg.Filter = 'SolidWorks 檔案 (*.SLDPRT;*.SLDASM;*.SLDDRW)|*.SLDPRT;*.SLDASM;*.SLDDRW|所有檔案 (*.*)|*.*'
+    # 預設全部類型 (組立可連同零件一起多選); 下拉可分開只看零件/組立/工程圖。
+    $dlg.Filter = 'SolidWorks 檔案 (*.SLDPRT;*.SLDASM;*.SLDDRW)|*.SLDPRT;*.SLDASM;*.SLDDRW' +
+        '|零件 (*.SLDPRT)|*.SLDPRT' +
+        '|組立 (*.SLDASM)|*.SLDASM' +
+        '|工程圖 (*.SLDDRW)|*.SLDDRW' +
+        '|所有檔案 (*.*)|*.*'
+    $dlg.FilterIndex = $script:LoadFilterIndex
     $dlg.Multiselect = $true
     $dlg.Title = '載入檔案 (組立可連同零件一起選)'
-    if ($dlg.ShowDialog($window)) { Load-Files @($dlg.FileNames) }
+    $shown = $dlg.ShowDialog($window)
+    $script:LoadFilterIndex = $dlg.FilterIndex
+    if ($shown) { Load-Files @($dlg.FileNames) }
 }
 $BtnLoad.Add_Click({ Invoke-LoadDialog })
 (Get-Ctrl 'MenuLoad').Add_Click({ Invoke-LoadDialog })
@@ -1053,6 +1319,7 @@ $window.Add_DragOver({
 })
 
 function Invoke-Export([string]$Fmt, [string]$Ext) {
+    if ($script:Busy) { Write-Log '已有工作進行中，請稍候'; return }
     if (-not $script:CurrentFile) { return }
     $dlg = [Microsoft.Win32.SaveFileDialog]::new()
     $dlg.FileName = [System.IO.Path]::GetFileNameWithoutExtension($script:CurrentFile) + $Ext
@@ -1064,13 +1331,30 @@ function Invoke-Export([string]$Fmt, [string]$Ext) {
     $bridgeArgs = @('export', '--opensw', $script:OpenSwFolder, '--input', $script:CurrentFile,
               '--format', $Fmt, '--out', $out)
     if ($script:ExtraParts.Count -gt 0) { $bridgeArgs += '--parts'; $bridgeArgs += $script:ExtraParts }
+    $script:ExportStopwatch = [System.Diagnostics.Stopwatch]::StartNew()
     Start-Bridge $bridgeArgs {
         param($result)
+        $script:ExportStopwatch.Stop()
+        $elapsed = Format-Elapsed $script:ExportStopwatch.Elapsed
         $script:LastOutput = $result.out
         $BtnOpenOut.IsEnabled = $true
-        Write-Log ("匯出完成: {0} ({1:N1} KB) {2}" -f $result.out, ($result.bytes / 1KB), $result.detail)
-        Set-Status '匯出完成'
-    } "轉檔匯出 ($Fmt): $(Split-Path $out -Leaf)"
+        Write-Log ("匯出完成: {0} ({1:N1} KB) {2}; 共花費 {3}。" -f $result.out,
+            ($result.bytes / 1KB), $result.detail, $elapsed)
+        if ($result.report_lines) {
+            foreach ($line in @($result.report_lines)) { Write-Log $line }
+        }
+        if ($result.incomplete_instances -gt 0) {
+            Set-Status "匯出完成（不完整，缺 $($result.incomplete_instances) 個實例）(共花費 $elapsed)"
+        } else {
+            Set-Status "匯出完成 (共花費 $elapsed)"
+        }
+    } "轉檔匯出 ($Fmt): $(Split-Path $out -Leaf)" {
+        param($errMsg)
+        $script:ExportStopwatch.Stop()
+        $elapsed = Format-Elapsed $script:ExportStopwatch.Elapsed
+        Write-Log "轉檔失敗，共花費 $elapsed。"
+        Set-Status "轉檔失敗 (共花費 $elapsed)，詳見紀錄"
+    }
 }
 $BtnExport.Add_Click({
     if (-not $CmbFormat.SelectedItem) { return }
@@ -1107,6 +1391,7 @@ $script:InstallTimer.Add_Tick({
 })
 function Start-Install([string]$Label, [string]$Command, [string]$WorkDir) {
     if ($script:Busy) { Write-Log '已有工作進行中，請稍候'; return }
+    Update-ProcessPath
     $psi = [System.Diagnostics.ProcessStartInfo]::new()
     $psi.FileName = 'cmd.exe'
     $psi.Arguments = "/c title OpenSW $Label & $Command & echo. & echo Done. Press any key to close this window; the GUI will re-check the environment. & pause >nul"
@@ -1131,7 +1416,7 @@ function Install-Python {
     }
     if ($script:PythonVersion -and $script:OcpInstalled) {
         $answer = [System.Windows.MessageBox]::Show($window,
-            "目前 Python $script:PythonVersion 已安裝 OCC。`n安裝 Python 3.14 後，py -3 會改用 3.14，olefile 與 OCC 需在 3.14 重新安裝 (GUI 檢查後會啟用「安裝 OCC」)。`n`n確定要安裝 Python 3.14 嗎?",
+            "目前 Python $script:PythonVersion 已安裝 OCC。`n安裝 Python 3.14 後，py -3 會改用 3.14，olefile、defusedxml 與 OCC 需在 3.14 重新安裝 (GUI 檢查後會啟用「安裝套件 OCC/olefile/defusedxml」)。`n`n確定要安裝 Python 3.14 嗎?",
             '安裝 Python 3.14', 'YesNo', 'Question')
         if ($answer -ne [System.Windows.MessageBoxResult]::Yes) {
             Write-Log '已取消安裝 Python 3.14'
@@ -1143,11 +1428,28 @@ function Install-Python {
 function Install-Occ {
     if (-not (Test-Path (Join-Path $script:OpenSwFolder 'pyproject.toml'))) {
         Write-Log "OpenSW 資料夾不正確 (找不到 pyproject.toml): $script:OpenSwFolder。請先由「設定」選單指定專案資料夾"
-        Set-Status 'OpenSW 資料夾不正確，無法安裝 OCC'
+        Set-Status 'OpenSW 資料夾不正確，無法安裝套件 OCC/olefile/defusedxml'
         return
     }
-    Write-Log '安裝 OCC 會下載 cadquery-ocp (檔案較大)，同時安裝 olefile，請耐心等候安裝視窗完成'
-    Start-Install '安裝 OCC' 'py -3 -m pip install -e ".[occ]"' $script:OpenSwFolder
+    if (-not $script:OcpCompatible) {
+        # OCP 8 與 OpenSW vue3d 不相容 (TDF_LabelSequence 等集合型別改名),
+        # 先移除 cadquery-ocp / cadquery-ocp-novtk 再裝 7.9 novtk 版
+        # (不需 VTK, 且有 Python 3.14 wheel); 同時補 olefile/defusedxml。
+        if ($script:OcpInstalled) {
+            Write-Log '目前 OCC 版本與 OpenSW 不相容，將移除後改裝 cadquery-ocp-novtk 7.9，同時安裝 olefile 與 defusedxml，請耐心等候安裝視窗完成'
+        } else {
+            Write-Log '安裝 cadquery-ocp-novtk 7.9 (檔案較大)，同時安裝 olefile 與 defusedxml，請耐心等候安裝視窗完成'
+        }
+        Start-Install '安裝套件 OCC/olefile/defusedxml' 'py -3 -m pip uninstall -y cadquery-ocp cadquery-ocp-novtk & py -3 -m pip install -e . "cadquery-ocp-novtk>=7.9,<8" olefile defusedxml' $script:OpenSwFolder
+    } else {
+        # OCC 已安裝, 只補缺的小套件 (如 defusedxml), 不重跑 OCC 安裝
+        $missing = @()
+        if (-not $script:OlefileInstalled) { $missing += 'olefile' }
+        if (-not $script:DefusedXmlInstalled) { $missing += 'defusedxml' }
+        if ($missing.Count -eq 0) { $missing = @('olefile', 'defusedxml') }
+        Write-Log "OCC 已安裝，只補裝缺少的套件: $($missing -join ', ')"
+        Start-Install '安裝套件 OCC/olefile/defusedxml' ("py -3 -m pip install " + ($missing -join ' ')) $script:OpenSwFolder
+    }
 }
 # 下載/更新 OpenSW 專案: 背景 Job 下載 main.zip 到暫存、解壓、驗證並修剪
 # (只留 src/tools/pyproject.toml/LICENSE/NOTICE), 主執行緒再備份換版到
@@ -1299,16 +1601,22 @@ function Invoke-EnvCheck {
         param($result)
         $script:PythonVersion = $result.python
         $script:OcpInstalled = [bool]$result.ocp
+        $script:OcpCompatible = [bool]$result.ocp_compatible
+        $script:OlefileInstalled = [bool]$result.olefile
+        $script:DefusedXmlInstalled = [bool]$result.defusedxml
         $script:EnvChecked = $true
         Write-Log ("Python {0} / OpenSW: {1}" -f $result.python, $result.opensw)
         if (-not $result.opensw_ok) {
             Write-Log "OpenSW 資料夾不正確 (找不到 src\sldprt): $script:OpenSwFolder。請由「設定」選單指定專案資料夾，或用「下載/更新 OpenSW 專案」下載到腳本目錄 OpenSW-main"
         }
-        Write-Log ("olefile: {0}" -f $(if ($result.olefile) { '已安裝' } else { '未安裝 -> pip install olefile (安裝 OCC 時也會一併安裝)' }))
-        if ($result.ocp) {
-            Write-Log 'OpenCASCADE: 已安裝，零件可 3D 預覽'
+        Write-Log ("olefile: {0}" -f $(if ($result.olefile) { "已安裝$(if ($result.olefile_version) { " v$($result.olefile_version)" })" } else { '未安裝 -> 按「安裝套件 OCC/olefile/defusedxml」補齊，或執行 py -3 -m pip install olefile' }))
+        Write-Log ("defusedxml: {0}" -f $(if ($result.defusedxml) { "已安裝$(if ($result.defusedxml_version) { " v$($result.defusedxml_version)" })" } else { '未安裝 -> 部分零件會出現 ContainerError: ... defusedxml。按「安裝套件 OCC/olefile/defusedxml」補齊，或執行 py -3 -m pip install defusedxml' }))
+        if ($result.ocp_compatible) {
+            Write-Log ("OpenCASCADE: 已安裝{0}，零件可 3D 預覽" -f $(if ($result.ocp_version) { " (OCP $($result.ocp_version))" } else { '' }))
+        } elseif ($result.ocp) {
+            Write-Log ("OpenCASCADE: 已安裝 OCP {0}，但與 OpenSW 不相容 (OCP 8 集合型別改名，零件預覽會出現 TDF_LabelSequence ImportError) -> 按左下角「安裝套件 OCC/olefile/defusedxml」改裝 cadquery-ocp-novtk 7.9" -f $(if ($result.ocp_version) { $result.ocp_version } else { '8' }))
         } else {
-            Write-Log 'OpenCASCADE: 未安裝 -> 零件只能顯示 2D 預覽圖 (不能轉動)。安裝: 按左下角「安裝 OCC」(在 OpenSW 資料夾執行 pip install -e ".[occ]")'
+            Write-Log 'OpenCASCADE: 未安裝 -> 零件只能顯示 2D 預覽圖 (不能轉動)。安裝: 按左下角「安裝套件 OCC/olefile/defusedxml」'
         }
         if (-not (Test-PythonAtLeast310 $result.python)) {
             Write-Log 'Python 低於 3.10: 左下角/「設定」選單「安裝 Python」可用 (winget install --id Python.Python.3.14 --source winget)'
@@ -1323,6 +1631,9 @@ function Invoke-EnvCheck {
         param($msg)
         $script:PythonVersion = $null
         $script:OcpInstalled = $false
+        $script:OcpCompatible = $false
+        $script:OlefileInstalled = $false
+        $script:DefusedXmlInstalled = $false
         $script:EnvChecked = $true
         Write-Log '未偵測到可用的 Python (py -3): 左下角/「設定」選單「安裝 Python」可用，安裝 3.14 後會自動重新檢查'
         Update-InstallButtons
@@ -1330,6 +1641,323 @@ function Invoke-EnvCheck {
     }
 }
 (Get-Ctrl 'MenuCheck').Add_Click({ Invoke-EnvCheck })
+# 環境需求 / 安裝確認: WPF 仿 Task Dialog 視窗 (PS 5.1 無原生 TaskDialog,
+# TaskDialogIndirect P/Invoke 回呼在 PS 不可靠; 自繪可放超連結與左下按鈕列)
+function New-TaskDialog([string]$Title, [double]$Width) {
+    $dlg = [System.Windows.Window]::new()
+    $dlg.Title = $Title
+    $dlg.Owner = $window
+    $dlg.Width = $Width
+    $dlg.SizeToContent = 'Height'
+    $dlg.ResizeMode = 'NoResize'
+    $dlg.WindowStartupLocation = 'CenterOwner'
+    $dlg.ShowInTaskbar = $false
+    $dlg.FontFamily = [System.Windows.Media.FontFamily]::new('Microsoft JhengHei UI, Segoe UI')
+    $dlg.FontSize = 13
+    $root = [System.Windows.Controls.DockPanel]::new()
+    $dlg.Content = $root
+    return @{ Dialog = $dlg; Root = $root }
+}
+function Add-DialogFooter($Root) {
+    $footer = [System.Windows.Controls.Border]::new()
+    $footer.Background = [System.Windows.Media.Brushes]::WhiteSmoke
+    $footer.BorderBrush = [System.Windows.Media.Brushes]::LightGray
+    $footer.BorderThickness = [System.Windows.Thickness]::new(0, 1, 0, 0)
+    $footer.Padding = [System.Windows.Thickness]::new(12, 10, 12, 10)
+    [System.Windows.Controls.DockPanel]::SetDock($footer, 'Bottom')
+    $grid = [System.Windows.Controls.Grid]::new()
+    $left = [System.Windows.Controls.StackPanel]::new()
+    $left.Orientation = 'Horizontal'
+    $left.HorizontalAlignment = 'Left'
+    $right = [System.Windows.Controls.StackPanel]::new()
+    $right.Orientation = 'Horizontal'
+    $right.HorizontalAlignment = 'Right'
+    [void]$grid.Children.Add($left)
+    [void]$grid.Children.Add($right)
+    $footer.Child = $grid
+    [void]$Root.Children.Add($footer)
+    return @{ Left = $left; Right = $right }
+}
+function New-DialogButton([string]$Text, [bool]$Enabled, [bool]$Primary) {
+    $btn = [System.Windows.Controls.Button]::new()
+    $btn.Content = $Text
+    $btn.Padding = [System.Windows.Thickness]::new(14, 5, 14, 5)
+    $btn.Margin = [System.Windows.Thickness]::new(0, 0, 8, 0)
+    $btn.MinWidth = 76
+    $btn.IsEnabled = $Enabled
+    if ($Primary) {
+        $btn.Background = [System.Windows.Media.SolidColorBrush]::new(
+            [System.Windows.Media.Color]::FromRgb(0xCF, 0xE8, 0xFC))
+        $btn.BorderBrush = [System.Windows.Media.SolidColorBrush]::new(
+            [System.Windows.Media.Color]::FromRgb(0x7F, 0xB8, 0xE8))
+    }
+    return $btn
+}
+function Add-DialogText($Panel, [string]$Text, [bool]$Bold, [double]$Size) {
+    $tb = [System.Windows.Controls.TextBlock]::new()
+    $tb.Text = $Text
+    $tb.TextWrapping = 'Wrap'
+    $tb.Margin = [System.Windows.Thickness]::new(0, 0, 0, 6)
+    if ($Bold) { $tb.FontWeight = 'Bold' }
+    if ($Size -gt 0) { $tb.FontSize = $Size }
+    [void]$Panel.Children.Add($tb)
+    return $tb
+}
+function Add-DialogLink($Panel, [string]$Label, [string]$Url) {
+    $tb = [System.Windows.Controls.TextBlock]::new()
+    $tb.TextWrapping = 'Wrap'
+    $tb.Margin = [System.Windows.Thickness]::new(0, 0, 0, 6)
+    [void]$tb.Inlines.Add([System.Windows.Documents.Run]::new($Label))
+    $link = [System.Windows.Documents.Hyperlink]::new(
+        [System.Windows.Documents.Run]::new($Url))
+    $link.NavigateUri = [Uri]$Url
+    $link.Add_RequestNavigate({
+        param($sender, $e)
+        Start-Process $e.Uri.AbsoluteUri
+        $e.Handled = $true
+    })
+    [void]$tb.Inlines.Add($link)
+    [void]$Panel.Children.Add($tb)
+}
+function Add-DialogBullet($Panel, [string]$Text) {
+    # 懸掛縮排: 換行與第一行文字對齊 (兩個 O 對齊)
+    $grid = [System.Windows.Controls.Grid]::new()
+    $grid.Margin = [System.Windows.Thickness]::new(0, 0, 0, 6)
+    $colMark = [System.Windows.Controls.ColumnDefinition]::new()
+    $colMark.Width = [System.Windows.GridLength]::Auto
+    $colText = [System.Windows.Controls.ColumnDefinition]::new()
+    $colText.Width = [System.Windows.GridLength]::new(1, 'Star')
+    [void]$grid.ColumnDefinitions.Add($colMark)
+    [void]$grid.ColumnDefinitions.Add($colText)
+    $mark = [System.Windows.Controls.TextBlock]::new()
+    $mark.Text = '- '
+    $tb = [System.Windows.Controls.TextBlock]::new()
+    $tb.Text = $Text
+    $tb.TextWrapping = 'Wrap'
+    [System.Windows.Controls.Grid]::SetColumn($tb, 1)
+    [void]$grid.Children.Add($mark)
+    [void]$grid.Children.Add($tb)
+    [void]$Panel.Children.Add($grid)
+}
+function Add-CodeBox($Panel, [string]$Code) {
+    # 深色代碼區塊, 唯讀 TextBox 可反白選取複製
+    $box = [System.Windows.Controls.TextBox]::new()
+    $box.Text = $Code
+    $box.IsReadOnly = $true
+    $box.TextWrapping = 'Wrap'
+    $box.AcceptsReturn = $true
+    $box.Background = [System.Windows.Media.SolidColorBrush]::new(
+        [System.Windows.Media.Color]::FromRgb(0x1E, 0x1E, 0x2E))
+    $box.Foreground = [System.Windows.Media.Brushes]::White
+    $box.CaretBrush = [System.Windows.Media.Brushes]::White
+    $box.FontFamily = [System.Windows.Media.FontFamily]::new('Consolas, Microsoft JhengHei UI')
+    $box.FontSize = 13
+    $box.BorderThickness = [System.Windows.Thickness]::new(0)
+    $box.Padding = [System.Windows.Thickness]::new(14, 10, 14, 12)
+    $box.Margin = [System.Windows.Thickness]::new(0, 4, 0, 8)
+    [void]$Panel.Children.Add($box)
+    return $box
+}
+# PowerShell 代碼安裝 (下載 Python): EncodedCommand 避免引號跳脫問題
+function Start-InstallPs([string]$Label, [string]$Code, [string]$WorkDir) {
+    if ($script:Busy) { Write-Log '已有工作進行中，請稍候'; return }
+    Update-ProcessPath
+    $full = $Code + "`nWrite-Host ''`nWrite-Host 'Done. Press any key to close this window; the GUI will re-check the environment.'`npause"
+    $encoded = [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($full))
+    $psi = [System.Diagnostics.ProcessStartInfo]::new()
+    $psi.FileName = 'powershell.exe'
+    $psi.Arguments = "-NoProfile -ExecutionPolicy Bypass -EncodedCommand $encoded"
+    $psi.UseShellExecute = $true
+    if ($WorkDir -and (Test-Path $WorkDir)) { $psi.WorkingDirectory = $WorkDir }
+    try { $script:InstallProc = [System.Diagnostics.Process]::Start($psi) }
+    catch {
+        Write-Log "無法啟動安裝視窗: $($_.Exception.Message)"
+        Set-Status "$Label 啟動失敗，詳見紀錄"
+        return
+    }
+    $script:InstallLabel = $Label
+    Set-Busy $true "$Label 中... (完成後在安裝視窗按任意鍵關閉)"
+    Write-Log "$Label : (PowerShell 下載安裝代碼)"
+    $script:InstallTimer.Start()
+}
+# 安裝確認對話框: 深色代碼區塊 (可反白/複製) + 執行/取消;
+# 已安裝符合需求時執行反灰, 代碼仍可複製手動執行
+function Show-InstallConfirm([string]$Title, [string]$Note, [string]$Code, [bool]$CanRun, [scriptblock]$Action) {
+    $parts = New-TaskDialog $Title 560
+    $dlg = $parts.Dialog; $root = $parts.Root
+    $footer = Add-DialogFooter $root
+    $body = [System.Windows.Controls.StackPanel]::new()
+    $body.Margin = [System.Windows.Thickness]::new(16, 14, 16, 8)
+    [void]$root.Children.Add($body)
+    [void](Add-DialogText $body '即將執行以下指令：' $false 0)
+    if ($Note) { [void](Add-DialogText $body $Note $false 0) }
+    [void](Add-CodeBox $body $Code)
+    $btnCancel = New-DialogButton '取消' $true $false
+    $btnCancel.IsCancel = $true
+    $btnRun = New-DialogButton '執行' ($CanRun -and (-not $script:Busy)) $true
+    $btnRun.Margin = [System.Windows.Thickness]::new(0)
+    $btnRun.Add_Click({
+        $dlg.DialogResult = $true
+        $dlg.Close()
+    }.GetNewClosure())
+    [void]$footer.Right.Children.Add($btnCancel)
+    [void]$footer.Right.Children.Add($btnRun)
+    if ($dlg.ShowDialog()) { & $Action }
+}
+# 安裝 Python 確認: winget 與下載安裝 (Invoke-WebRequest) 兩種方式
+function Show-PythonConfirm([string]$Note, [bool]$CanRun, [scriptblock]$WingetAction, [scriptblock]$DownloadAction) {
+    $wingetCode = 'winget install --id Python.Python.3.14 --source winget -e --accept-package-agreements --accept-source-agreements'
+    $downloadCode = @'
+$url = "https://www.python.org/ftp/python/3.14.11/python-3.14.11-amd64.exe"
+$output = "$env:TEMP\python-3.14.11-amd64.exe"
+
+# 靜默下載
+Invoke-WebRequest -Uri $url -OutFile $output
+
+# 靜默安裝 Python
+Start-Process -FilePath $output -ArgumentList "/quiet InstallAllUsers=0 PrependPath=1 Include_test=0" -Wait
+'@
+    $parts = New-TaskDialog '安裝 Python 3.14' 600
+    $dlg = $parts.Dialog; $root = $parts.Root
+    $footer = Add-DialogFooter $root
+    $body = [System.Windows.Controls.StackPanel]::new()
+    $body.Margin = [System.Windows.Thickness]::new(16, 14, 16, 8)
+    [void]$root.Children.Add($body)
+    if ($Note) { [void](Add-DialogText $body $Note $false 0) }
+    [void](Add-DialogText $body '方式一：winget 安裝' $true 0)
+    [void](Add-CodeBox $body $wingetCode)
+    [void](Add-DialogText $body '方式二：下載安裝 (Invoke-WebRequest，PowerShell 代碼)' $true 0)
+    [void](Add-CodeBox $body $downloadCode)
+    $dlg.Tag = $null
+    $btnCancel = New-DialogButton '取消' $true $false
+    $btnCancel.IsCancel = $true
+    $canRun = $CanRun -and (-not $script:Busy)
+    $btnWinget = New-DialogButton '執行 winget' $canRun $false
+    $btnWinget.Add_Click({
+        $dlg.Tag = 'winget'
+        $dlg.DialogResult = $true
+        $dlg.Close()
+    }.GetNewClosure())
+    $btnDownload = New-DialogButton '執行下載安裝' $canRun $true
+    $btnDownload.Margin = [System.Windows.Thickness]::new(0)
+    $btnDownload.Add_Click({
+        $dlg.Tag = 'download'
+        $dlg.DialogResult = $true
+        $dlg.Close()
+    }.GetNewClosure())
+    [void]$footer.Right.Children.Add($btnCancel)
+    [void]$footer.Right.Children.Add($btnWinget)
+    [void]$footer.Right.Children.Add($btnDownload)
+    if ($dlg.ShowDialog()) {
+        if ($dlg.Tag -eq 'winget') { & $WingetAction $wingetCode }
+        elseif ($dlg.Tag -eq 'download') { & $DownloadAction $downloadCode }
+    }
+}
+function Show-EnvRequirements {
+    $parts = New-TaskDialog '環境需求' 660
+    $envDlg = $parts.Dialog; $root = $parts.Root
+    $footer = Add-DialogFooter $root
+    $body = [System.Windows.Controls.StackPanel]::new()
+    $body.Margin = [System.Windows.Thickness]::new(16, 14, 16, 8)
+    [void]$root.Children.Add($body)
+    [void](Add-DialogText $body 'OpenSW 本機檢視 / 轉檔 v1.0.1' $true 15)
+    [void](Add-DialogText $body 'Windows 10/11、Windows PowerShell 5.1 (系統內建)；Python 3.10 以上 (指令固定 py -3，安裝 Python 按鈕裝 3.14)。' $false 0)
+    [void](Add-DialogText $body 'Python 相依套件版本需求:' $true 0)
+    Add-DialogBullet $body 'OCC (OpenCASCADE): cadquery-ocp-novtk >=7.9,<8，零件 3D 預覽需要；勿裝 OCP 8，與 OpenSW 不相容 (TDF_LabelSequence 等集合型別改名)。'
+    Add-DialogBullet $body 'olefile: 最新版 (目前 0.47)，讀取舊版 OLE 容器需要。'
+    Add-DialogBullet $body 'defusedxml: 最新版 (目前 0.7.1)，讀取檔案內 XML 需要；缺少時部分零件會出現 ContainerError。'
+    [void](Add-DialogText $body 'Python 版本不要太新:' $true 0)
+    [void](Add-DialogText $body 'OCC 是依 Python 版本編譯的二進位 wheel，目前支援至 Python 3.14；Python 3.15 尚無 cadquery-ocp-novtk 7.9 wheel，pip 會出現 No matching distribution found，零件 3D 預覽無法使用 (組立/工程圖預覽與轉檔不受影響)。olefile、defusedxml 為純 Python，不受影響。若已裝 3.15，請再裝 Python 3.14 並確認 py -3 指向 3.14 後再裝 OCC。' $false 0)
+    [void](Add-DialogText $body 'OpenSW 專案來源 (cehaho/OpenSW，AGPL-3.0):' $true 0)
+    Add-DialogLink $body 'GitHub: ' 'https://github.com/cehaho/OpenSW'
+    Add-DialogLink $body '線上版: ' 'https://cehaho.github.io/OpenSW/'
+    [void](Add-DialogText $body '本 GUI 只呼叫未修改的 OpenSW 專案檔案，不更動其內容；可用「設定 > 下載/更新 OpenSW 專案」下載最新 main。左下按鈕可個別安裝，已符合需求者開啟後執行反灰，代碼仍可複製。' $false 0)
+    # 注意: GetNewClosure 內 $script: 是 closure 自己的 scope, 讀不到主腳本
+    # 變數 (v1.0.1k 執行未反灰/安裝無反應的原因), 狀態先存區域變數再捕捉
+    $pyVer = $script:PythonVersion
+    $ocpInstalled = $script:OcpInstalled
+    $ocpCompatible = $script:OcpCompatible
+    $oleInstalled = $script:OlefileInstalled
+    $defInstalled = $script:DefusedXmlInstalled
+    $rootDir = $script:Root
+    $openswDir = $script:OpenSwFolder
+    $hasPython = [bool]$pyVer
+    $pythonTooNew = $false
+    if ($pyVer -match '^(\d+)\.(\d+)') {
+        $pythonTooNew = ([int]$Matches[1] -gt 3 -or ([int]$Matches[1] -eq 3 -and [int]$Matches[2] -ge 15))
+    }
+    # 四按鈕不反灰, 一律可開啟看代碼; 已安裝符合需求時改為執行反灰
+    $btnPython = New-DialogButton '安裝 Python' $true $false
+    $btnOcc = New-DialogButton '安裝 OCC' $true $false
+    $btnOle = New-DialogButton '安裝 olefile' $true $false
+    $btnDef = New-DialogButton '安裝 defusedxml' $true $false
+    $btnDef.Margin = [System.Windows.Thickness]::new(0)
+    $btnPython.Add_Click({
+        $canRun = -not (Test-PythonAtLeast310 $pyVer)
+        $note = ''
+        if (-not $canRun) {
+            $note = "目前 Python $pyVer 已符合 3.10 以上需求，執行反灰；代碼可複製手動執行。"
+        } elseif ($pyVer -and $ocpInstalled) {
+            $note = "目前 Python $pyVer 已安裝 OCC。安裝 Python 3.14 後 py -3 會改用 3.14，olefile、defusedxml 與 OCC 需在 3.14 重新安裝。"
+        }
+        Show-PythonConfirm $note $canRun {
+            param($code)
+            if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
+                Write-Log '找不到 winget，請改用下載安裝方式，或手動安裝 Python 3.14'
+                Set-Status '找不到 winget，無法以 winget 安裝 Python'
+                return
+            }
+            $envDlg.Close()
+            Start-Install '安裝 Python 3.14' $code $rootDir
+        } {
+            param($code)
+            $envDlg.Close()
+            Start-InstallPs '安裝 Python 3.14' $code $rootDir
+        }
+    }.GetNewClosure())
+    $btnOcc.Add_Click({
+        $canRun = $hasPython -and (-not $ocpCompatible) -and (-not $pythonTooNew)
+        $note = '先移除 cadquery-ocp / cadquery-ocp-novtk，再裝與 OpenSW 相容的 7.9 novtk 版 (檔案較大，請耐心等候)。'
+        if (-not $hasPython) { $note = '尚未偵測到 Python，請先安裝 Python 3.14，執行反灰。' }
+        elseif ($ocpCompatible) { $note = 'OCC 已安裝且與 OpenSW 相容，執行反灰；代碼可複製手動執行。' }
+        elseif ($pythonTooNew) { $note = "目前 Python $pyVer 太新，cadquery-ocp-novtk 7.9 尚無此版本 wheel，pip 會出現 No matching distribution found，執行反灰。請改裝 Python 3.14 並確認 py -3 指向 3.14 後再裝 OCC。" }
+        Show-InstallConfirm '安裝 OCC' $note `
+            "py -3 -m pip uninstall -y cadquery-ocp cadquery-ocp-novtk`npy -3 -m pip install `"cadquery-ocp-novtk>=7.9,<8`"" $canRun {
+            $envDlg.Close()
+            Start-Install '安裝 OCC' 'py -3 -m pip uninstall -y cadquery-ocp cadquery-ocp-novtk & py -3 -m pip install "cadquery-ocp-novtk>=7.9,<8"' $openswDir
+        }
+    }.GetNewClosure())
+    $btnOle.Add_Click({
+        $canRun = $hasPython -and (-not $oleInstalled)
+        $note = ''
+        if (-not $hasPython) { $note = '尚未偵測到 Python，請先安裝 Python 3.14，執行反灰。' }
+        elseif ($oleInstalled) { $note = 'olefile 已安裝，執行反灰；代碼可複製手動執行。' }
+        Show-InstallConfirm '安裝 olefile' $note 'py -3 -m pip install olefile' $canRun {
+            $envDlg.Close()
+            Start-Install '安裝 olefile' 'py -3 -m pip install olefile' $openswDir
+        }
+    }.GetNewClosure())
+    $btnDef.Add_Click({
+        $canRun = $hasPython -and (-not $defInstalled)
+        $note = ''
+        if (-not $hasPython) { $note = '尚未偵測到 Python，請先安裝 Python 3.14，執行反灰。' }
+        elseif ($defInstalled) { $note = 'defusedxml 已安裝，執行反灰；代碼可複製手動執行。' }
+        Show-InstallConfirm '安裝 defusedxml' $note 'py -3 -m pip install defusedxml' $canRun {
+            $envDlg.Close()
+            Start-Install '安裝 defusedxml' 'py -3 -m pip install defusedxml' $openswDir
+        }
+    }.GetNewClosure())
+    [void]$footer.Left.Children.Add($btnPython)
+    [void]$footer.Left.Children.Add($btnOcc)
+    [void]$footer.Left.Children.Add($btnOle)
+    [void]$footer.Left.Children.Add($btnDef)
+    $btnClose = New-DialogButton '關閉' $true $true
+    $btnClose.Margin = [System.Windows.Thickness]::new(0)
+    $btnClose.IsCancel = $true
+    [void]$footer.Right.Children.Add($btnClose)
+    [void]$envDlg.ShowDialog()
+}
+(Get-Ctrl 'MenuEnvRequirements').Add_Click({ Show-EnvRequirements })
 $window.Add_Loaded({ Invoke-EnvCheck })
 
 (Get-Ctrl 'MenuSetOpenSw').Add_Click({
@@ -1488,5 +2116,5 @@ $window.Add_KeyDown({
 
 Update-Camera
 Write-Log "OpenSW GUI 就緒。專案資料夾: $script:OpenSwFolder"
-Write-Log '先按「檢查環境」確認 Python / olefile / OpenCASCADE，再載入檔案。'
+Write-Log '先按「檢查環境」確認 Python / olefile / defusedxml / OpenCASCADE，再載入檔案。'
 [void]$window.ShowDialog()

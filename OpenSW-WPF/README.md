@@ -1,4 +1,4 @@
-# OpenSW 本機 GUI v1.0.0 (PowerShell + WPF)
+# OpenSW 本機 GUI v1.0.1 (PowerShell + WPF)
 
 本工具的主要目的是把**新版
 SolidWorks 產生的檔案轉成中繼檔**（STEP / Parasolid / DXF / SVG），
@@ -47,17 +47,31 @@ OpenSW-WPF\
 
 - Windows 10/11、Windows PowerShell 5.1（系統內建）
 - Python 3.10+（指令固定 `py -3`）
-- `pip install olefile`（OpenSW 基本相依）
-- 零件（.SLDPRT）3D 預覽另需 OpenCASCADE：在 OpenSW 資料夾執行
-  `pip install -e ".[occ]"`。未安裝時零件改顯示檔案內存的預覽圖，
+- `py -3 -m pip install olefile defusedxml`（OpenSW 基本相依；
+  defusedxml 是新版 OpenSW 安全讀取檔案內 XML 需要的套件，
+  缺少時部分零件會出現
+  `ContainerError: reading this file needs the Python module defusedxml`）
+- 零件（.SLDPRT）3D 預覽另需 OpenCASCADE **7.9**：
+  `py -3 -m pip install "cadquery-ocp-novtk>=7.9,<8"`
+  （不需 VTK，且有 Python 3.14 的 Windows wheel）。
+  **不要裝 OCP 8**（`cadquery-ocp` 8.x）：OCCT 8 將集合型別改名
+  （`TDF_LabelSequence`、`TopTools_IndexedMapOfShape` 移到
+  `OCP.collections`），OpenSW 的零件預覽會出現
+  `ImportError: cannot import name 'TDF_LabelSequence' from 'OCP.TDF'`。
+  未安裝或版本不相容時零件改顯示檔案內存的預覽圖，
   轉檔功能不受影響。組立（.SLDASM）預覽用檔案內的顯示網格，不需 OCP。
 
 啟動時自動檢查環境，也可由「設定 > 檢查環境」手動執行。
-左下角與「設定」選單有「安裝 Python」「安裝 OCC」：Python 未安裝或
+左下角與「設定」選單有「安裝 Python」「安裝套件 OCC/olefile/defusedxml」：Python 未安裝或
 低於 3.10 時前者可用，以 `winget install --id Python.Python.3.14 --source winget`
 安裝（指定來源避開 msstore 不存在時出錯，如 Windows Sandbox；
-已符合 3.10 以上即反灰）；OCC 未安裝時後者可用，在專案資料夾執行
-`py -3 -m pip install -e ".[occ]"`（同時安裝 olefile），已安裝反灰。
+已符合 3.10 以上即反灰）；OCC 未安裝／版本不相容（OCP 8），或
+olefile、defusedxml 任一未安裝時後者可用，在專案資料夾執行
+`py -3 -m pip uninstall -y cadquery-ocp cadquery-ocp-novtk` 後
+`py -3 -m pip install -e . "cadquery-ocp-novtk>=7.9,<8" olefile defusedxml`
+（OCC 已安裝且相容時只補缺的小套件），全部已安裝且相容才反灰。
+環境檢查紀錄會逐項顯示 olefile／defusedxml／OpenCASCADE 的已安裝版本
+（OpenCASCADE 另含相容性）狀態。
 安裝在獨立主控台視窗執行，關閉視窗後 GUI 自動重新檢查環境並更新按鈕狀態。
 
 「設定 > 下載/更新 OpenSW 專案」會從 GitHub 下載 cehaho/OpenSW 最新
@@ -76,10 +90,28 @@ main.zip 到暫存目錄，解壓驗證後只保留 `src`、`tools`、`pyproject
 
 - **Menu Bar**：檔案（載入、轉檔匯出子選單，依檔案類型啟用對應格式）、
   檢視（透視/無透視、顯示模式、縮放、七種視角）、
-  設定（OpenSW 專案資料夾、下載/更新 OpenSW 專案、側欄/紀錄開關、檢查環境、安裝 Python/OCC）。
+  設定（OpenSW 專案資料夾、下載/更新 OpenSW 專案、側欄/紀錄開關、檢查環境、安裝 Python/套件）、
+  說明（環境需求：Task Dialog 式視窗，含相依套件版本需求、OpenSW GitHub
+  超連結，左下四個安裝按鈕可個別安裝 Python/OCC/olefile/defusedxml，
+  執行前顯示安裝指令代碼確認，代碼可反白選取複製；四按鈕不反灰，
+  已符合需求者改為執行反灰；安裝 Python 另提供下載安裝方式）。
 
 - **載入**：按鈕多選或拖放 `.SLDPRT` / `.SLDASM` / `.SLDDRW`。
-  組立可連同零件一起選（或零件放在組立同資料夾），供精確 STEP 匯出。
+  載入對話框的檔案類型下拉可分開篩選：全部 SolidWorks 檔案（預設）、
+  零件、組立、工程圖、所有檔案，並記住本次執行中上次選的類型；
+  要組立連同零件一起多選時請用「全部」類型，供精確 STEP 匯出；
+  未多選的零件會依原始引用路徑／同資料夾／遞迴子資料夾自動尋找
+  （見下方「組立零件尋找」）。
+  載入新檔案時會先清空上一檔案的預覽；若新檔案無法預覽（例如
+  `AssemblyError: no visible component has a mesh`），預覽區會保持
+  清空並顯示提示，不會殘留上一檔案畫面，此時仍可嘗試轉檔匯出。
+  開啟完成（或失敗）時紀錄會顯示共花費時間，例如
+  `開啟完成: 傳動組.SLDASM; 共花費 7.2 秒。`，狀態列同步顯示。
+  紀錄與側欄「目前檔案」會顯示最後存檔的 SolidWorks 版本
+  （讀檔案內 `_MO_VERSION_<n>` 戳記對照年份，如 11000 = 2018、
+  19000 = 2026），紀錄另附建立／最後修改日期（UTC，讀
+  `docProps/core.xml`）。建立時的版本存在 History/Biography
+  紀錄中，格式尚未解碼，暫不顯示。
 - **3D 預覽**：左鍵拖曳轉動、滾輪縮放、右鍵拖曳平移、雙擊適合視窗；
   工具列有等角/前視/上視/右視。零件為精確實體經 STEP + OpenCASCADE
   網格化（保留面顏色）；組立為 SolidWorks 顯示網格（非精確幾何）。
@@ -89,11 +121,55 @@ main.zip 到暫存目錄，解壓驗證後只保留 `src`、`tools`、`pyproject
   組立邊線由顯示網格面邊界推導（近似）；紀錄會註明邊線段數與來源。
   邊線寬度為模型空間尺寸，極端縮放時粗細會隨之變化。
   工程圖顯示圖頁預覽圖（2D），向量內容走 DXF/SVG 匯出。
+  多圖頁工程圖會在預覽區上方顯示圖頁分頁籤，點選逐頁切換
+  檔案內存的各圖頁預覽圖（預設顯示存檔時的啟用圖頁，拖曳平移／
+  滾輪縮放照常可用）；內存圖解析度固定，放大會糊，某圖頁若沒存
+  預覽圖會顯示提示。需要清晰向量內容請匯出 DXF/SVG。
 - **轉檔匯出**：
   - 零件：STEP、Parasolid `.x_t`、草圖 STEP
   - 組立：STL（顯示網格）、STEP（精確，需零件檔）、BOM CSV
   - 工程圖：DXF R12、SVG（多圖頁自動打包 `.zip`）
-- 轉檔在背景程序執行，介面不凍結；紀錄區顯示未讀取項目與警告。
+- 轉檔在背景程序執行，介面不凍結；紀錄區顯示未讀取項目與警告，
+  匯出完成（或失敗）時會在紀錄末尾顯示共花費時間，例如
+  `匯出完成: ... exact STEP, 77 instance(s) of 45 part(s); 共花費 5 分 42 秒。`
+  組立 STEP 匯出後另附完整 STEP 報告（寫入／抑制／隱藏／缺少／
+  無法讀取／無實體可寫的實例與零件種類數、零件來源統計與結論），
+  不完整時狀態列也會提示缺少的實例數。
+
+## 組立零件尋找：原始引用路徑與遞迴子資料夾
+
+組立預覽、STL 與 BOM 只用組立檔內存的顯示網格與組件樹，
+不需要零件檔；但 **STEP 精確組立的精確幾何來自零件檔**，
+匯出時 GUI 會依下列順序以檔名（不分大小寫）尋找每個零件：
+
+1. **多選參考零件**：載入組立時一併多選選入的零件檔，優先使用。
+2. **SolidWorks 原始引用路徑**：追溯組立檔內儲存的原始引用路徑
+   （`swPath`），該路徑的檔案仍存在時直接使用。檔案搬移、換電腦
+   後原始路徑通常失效，此時自動改用下面兩種方式。
+3. **組立同資料夾**：與組立檔放在同一個資料夾的零件。
+4. **遞迴子資料夾**：組立檔所在資料夾以下所有子資料夾內的零件。
+
+同檔名但不同內容的零件出現在多個位置時，GUI 不會默默任選一個：
+該零件列為「同名衝突未採用」並視為缺件（內容完全相同的副本則
+自動採用其中一份）。抑制與隱藏的組件不需零件檔，STEP 亦不寫入，
+屬正常略過。
+
+匯出完成（或失敗）後，紀錄會附完整 STEP 報告：組件總數、寫入、
+抑制略過、隱藏略過、缺少零件檔、無法讀取、無實體可寫的實例與
+零件種類數（問題項目附檔名與數量），以及零件來源統計
+（多選／原始路徑／同資料夾／子資料夾）與完整／不完整結論。
+結論不完整的 STEP 是缺件的組立，不要當完整組立使用。
+
+實務注意：
+
+- 若出現缺件、同名衝突或無法轉檔的情況，請將組立檔與全部
+  子零組件**扁平化存放（合併至單一資料夾）**後再嘗試執行轉檔；
+  合併時若有同檔名衝突，不要覆蓋，同名但不同內容的零件會被
+  誤認為同一個零件，需先在 SolidWorks 內改名，或改用多選
+  參考零件方式逐一指定。
+- 預覽失敗不代表不能轉檔：例如組立顯示網格缺失出現
+  `AssemblyError: no visible component has a mesh` 時，只要零件
+  找得到，仍可匯出 STEP 精確組立與 BOM。
 
 ## 新舊版本檔案開啟說明
 
@@ -130,12 +206,12 @@ OpenSW 讀取的是檔案內儲存的實體/網格/圖面資料，能否開啟�
 給很舊的 SolidWorks（如 2007/2001Plus）匯入，STEP 通常比
 Parasolid `.x_t` 安全，`.x_t` 的 schema 版本太新時舊版會拒收。
 
-注意：OpenSW 上游仍在快速開發，函式位置與欄位名稱可能變動。
-若「下載/更新 OpenSW 專案」後組立/工程圖出現 `ImportError`
-（例如 `cannot import name 'to_view' from 'sldprt.assembly'`），
-是 GUI bridge 與上游新版不相容，與檔案版次無關；可先改用下載
-更新時備份的 `OpenSW-main.bak-時間` 資料夾（在「設定」選單
-指定路徑），等 GUI 更新相容後再用新版。
+注意：OpenSW 上游仍在快速開發，函式位置與欄位名稱可能變動
+（2026-12 上游把 `to_view`/`to_stl` 移到 `sldprt.assembly_export`、
+`to_dxf`/`to_svg` 移到 `sldprt.drawing_export`，欄位名由法文改為
+英文）。v1.0.1a 起 GUI bridge 同時相容新舊兩種 API，「下載/更新
+OpenSW 專案」後可直接使用新版；舊版 OpenSW 資料夾亦可繼續使用。
+若仍出現 `ImportError`，請回報錯誤訊息全文。
 
 ## 解析度與縮放自適應（720P~4K、100%~250%）
 
@@ -152,12 +228,21 @@ Parasolid `.x_t` 安全，`.x_t` 的 schema 版本太新時舊版會拒收。
 
 - OpenSW 是唯讀檔案解析器：不重算特徵樹、不重新網格化、不算未儲存的
   質量性質；只顯示檔案儲存的最終實體/網格（詳見專案 README）。
-- 組立精確 STEP 需要零件檔齊全，缺件會在紀錄中列出並略過。
+- 組立精確 STEP 需要零件檔齊全，缺件會在 STEP 報告中列出並略過；
+  零件依原始引用路徑／同資料夾／遞迴子資料夾尋找，仍缺件或
+  無法轉檔時請扁平化合併至單一資料夾再試（見上方「組立零件尋找」）。
 - 工程圖不支援的項目（剖面線、中心標記等）依 OpenSW 本身限制。
+- 零件出現 `LoadError: ... no Parasolid partition found` 表示檔案內
+  找不到 Parasolid 幾何資料（`Config-*-Partition`）：空零件／只有草圖、
+  特徵全被抑制、組態幾何未存檔，或格式 OpenSW 無法讀取。
+  只有曲面本體（無實體）不會造成此錯誤，OpenSW 支援曲面零件的
+  STEP 匯出（sheets）。此時預覽退回檔案內存圖，STEP/Parasolid
+  匯出仍會失敗；請在 SolidWorks 確認本體與組態後另存再試。
 - v1 已在 Windows 實機執行：GUI 可載入預覽、組立可轉動/縮放/平移；
   發現「檢查環境」按鈕因變數未指派而失效（v1.8 已修復，並改為啟動自動檢查）。
   零件若只能看固定視角，表示 OpenCASCADE 未安裝、顯示的是 2D 後備預覽圖
-  （GUI 會以橫幅明示，且該圖可縮放/平移）；安裝 `.[occ]` 後重新載入即可 3D 轉動。
+  （GUI 會以橫幅明示，且該圖可縮放/平移）；按「安裝套件 OCC/olefile/defusedxml」
+  裝好相容的 OCC 7.9 後重新載入即可 3D 轉動。
 
 ## 授權注意
 
